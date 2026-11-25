@@ -15,7 +15,8 @@ type Form = {
   intro: string; apply: string; conclusion: string; prayers: string; declaration: string; altar: string; memory: string; memoryText: string; verses: string; note: string;
   points: Point[];
 };
-const DRAFT = 'hocfamSermonDraft';
+const DRAFT = 'hocfamSermonDraft', ME = 'hocfamSermonMe';
+type Mine = { id: number; collected: boolean; at: string; data: any };
 const VERSIONS = ['KJV', 'NKJV', 'AMP', 'NIV', 'NLT', 'ESV', 'MSG', 'GNT', 'YOR'];
 const blankPoint = (): Point => ({ h: '', refs: '', body: '', illus: '', subTitle: '', subs: [] });
 function nextSunday() { const d = new Date(); d.setDate(d.getDate() + ((7 - d.getDay()) % 7)); return d.toISOString().slice(0, 10); }
@@ -53,7 +54,30 @@ export default function Sermon() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ t: string; bad?: boolean } | null>(null);
   const [sent, setSent] = useState(false);
+  const [mode, setMode] = useState<'new' | 'mine'>('new');
+  const [me, setMe] = useState<{ phone: string; pin: string }>(() => { try { return JSON.parse(localStorage.getItem(ME) || 'null') || { phone: '', pin: '' }; } catch (e) { return { phone: '', pin: '' }; } });
+  const [editId, setEditId] = useState<number>(() => { try { return Number(localStorage.getItem(DRAFT + 'Id')) || 0; } catch (e) { return 0; } });
+  const [mine, setMine] = useState<Mine[] | null>(null);
+  const [mineErr, setMineErr] = useState('');
+  const [mineBusy, setMineBusy] = useState(false);
   const first = useRef(true);
+  useEffect(() => { try { localStorage.setItem(ME, JSON.stringify(me)); } catch (e) { /* full */ } }, [me]);
+  useEffect(() => { try { localStorage.setItem(DRAFT + 'Id', String(editId || '')); } catch (e) { /* full */ } }, [editId]);
+  const meOk = me.phone.replace(/\D/g, '').length >= 10 && /^\d{4}$/.test(me.pin);
+  const loadMine = async () => {
+    setMineErr(''); setMine(null);
+    if (!meOk) { setMineErr('Type your phone number and your 4-digit PIN.'); return; }
+    setMineBusy(true);
+    try { const r: any = await cms.post('/public/sermon-prep/mine', { k, ...me }); setMine(r.items || []); }
+    catch (e) { setMineErr(errText(e)); } finally { setMineBusy(false); }
+  };
+  const openMine = (m: Mine) => {
+    const d = m.data || {};
+    setX({ ...empty(), ...d, apply: (d.apply || []).join('\n'), prayers: (d.prayers || []).join('\n'), verses: (d.verses || []).join('\n'),
+      points: (d.points || []).map((p: any) => ({ ...blankPoint(), ...p, subs: p.subs || [] })) });
+    setEditId(m.id); setMode('new'); setSent(false); setMsg(null); window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+  const startNew = () => { if (!window.confirm('Start a new sermon? What is on this page now is cleared (it stays saved with the media team if you sent it).')) return; setX(empty()); setEditId(0); setSent(false); setMsg(null); window.scrollTo({ top: 0 }); };
 
   useEffect(() => { document.title = 'Sermon for the screen and notes'; }, []);
   useEffect(() => {
@@ -75,10 +99,12 @@ export default function Sermon() {
   const send = async () => {
     setMsg(null);
     if (!x.title.trim() && !x.points.some((p) => p.h.trim())) { setMsg({ t: 'Type the sermon title first.', bad: true }); window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+    if (!meOk) { setMsg({ t: 'Type your phone number and a 4-digit PIN at the bottom of the page.', bad: true }); document.getElementById('sign')?.scrollIntoView({ behavior: 'smooth' }); return; }
     setBusy(true);
     try {
-      const body = { k, ...x, points: x.points.map(({ showIllus, ...p }) => ({ ...p, subs: p.subs.filter((s) => s.h.trim() || s.body.trim()) })).filter((p) => p.h.trim() || p.body.trim() || p.subs.length) };
-      await cms.post('/public/sermon-prep', body);
+      const body = { k, ...me, id: editId || undefined, ...x, points: x.points.map(({ showIllus, ...p }) => ({ ...p, subs: p.subs.filter((s) => s.h.trim() || s.body.trim()) })).filter((p) => p.h.trim() || p.body.trim() || p.subs.length) };
+      const r: any = await cms.post('/public/sermon-prep', body);
+      if (r && r.id) setEditId(r.id);
       setSent(true); window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (e) { setMsg({ t: errText(e, 'Couldn’t send. Check your internet and try again. Your work is kept on this phone.'), bad: true }); }
     finally { setBusy(false); }
@@ -95,21 +121,67 @@ export default function Sermon() {
       </header>
 
       <main className="relative z-10 mx-auto -mt-8 max-w-2xl space-y-4 px-4">
+        {ok !== false && (
+          <div className="grid grid-cols-2 gap-1 rounded-xl bg-white p-1 shadow-xl">
+            {(['new', 'mine'] as const).map((m) => (
+              <button key={m} type="button" onClick={() => { setMode(m); setSent(false); if (m === 'mine' && meOk && !mine) loadMine(); }}
+                className={`rounded-lg py-2.5 text-[15px] font-semibold ${mode === m ? 'bg-primary-800 text-white' : 'text-gray-600'}`}>
+                {m === 'new' ? (editId ? 'Edit sermon' : 'New sermon') : 'My sermons'}
+              </button>
+            ))}
+          </div>
+        )}
+        {ok !== false && mode === 'mine' && (
+          <section className="rounded-2xl border border-[#e7e1d6] bg-white p-5 shadow-sm md:p-6">
+            <h2 className="font-heading text-xl font-bold">My sermons</h2>
+            <p className="mt-1 text-sm text-gray-500">Type the phone number and PIN you used when you sent your sermon. You see only your own sermons.</p>
+            <div className="mt-4 grid gap-3 sm:grid-cols-[1.6fr_1fr_auto] sm:items-end">
+              <F l="Phone number"><input className={inp} type="tel" value={me.phone} onChange={(e) => setMe({ ...me, phone: e.target.value })} maxLength={20} placeholder="e.g. 0803 123 4567" /></F>
+              <F l="PIN"><input className={inp} type="password" inputMode="numeric" value={me.pin} onChange={(e) => setMe({ ...me, pin: e.target.value.replace(/\D/g, '').slice(0, 4) })} placeholder="4 digits" /></F>
+              <Btn kind="primary" disabled={mineBusy} onClick={loadMine} className="py-3">{mineBusy ? 'Opening…' : 'Show my sermons'}</Btn>
+            </div>
+            {mineErr && <p className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-700">{mineErr}</p>}
+            {mine && (
+              <div className="mt-5 space-y-3">
+                {!mine.length && <p className="text-gray-600">No sermons yet under this phone number. Send one from “New sermon”.</p>}
+                {mine.map((m) => (
+                  <div key={m.id} className="flex flex-col gap-3 rounded-xl border border-[#e7e1d6] p-4 sm:flex-row sm:items-center">
+                    <div className="min-w-0 flex-1">
+                      <b className="block break-words font-heading text-lg leading-snug">{m.data?.title || '(no title)'}</b>
+                      <span className="block text-sm text-gray-500">{[m.data?.date ? new Date(m.data.date + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) : '', m.data?.service].filter(Boolean).join(' · ')}</span>
+                      <span className={`mt-1 inline-block rounded-full px-2 py-0.5 text-xs font-semibold ${m.collected ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>{m.collected ? 'With the media team' : 'Waiting for the media team'}</span>
+                    </div>
+                    <Btn kind="ghost" onClick={() => openMine(m)}>Open and edit</Btn>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+        {ok !== false && mode === 'new' && editId > 0 && !sent && (
+          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-secondary-200 bg-secondary-50 px-4 py-3 text-sm">
+            <span className="flex-1 text-gray-800">You are editing a sermon you sent. Sending again updates it for the media team.</span>
+            <button type="button" onClick={startNew} className="font-semibold text-primary-800 underline">Start a new sermon</button>
+          </div>
+        )}
         {ok === false && (
           <div className="rounded-2xl bg-white p-6 text-center shadow-xl">
             <h2 className="font-heading text-xl font-bold">This link is not complete</h2>
             <p className="mt-2 text-gray-600">Please open the sermon link the media team sent you on WhatsApp. If it still doesn’t work, ask them for the current link.</p>
           </div>
         )}
-        {sent && (
+        {sent && mode === 'new' && (
           <div className="rounded-2xl bg-white p-6 text-center shadow-xl">
             <FaCheckCircle className="mx-auto mb-3 text-5xl text-emerald-500" />
-            <h2 className="font-heading text-2xl font-bold">Sent. Thank you, sir.</h2>
-            <p className="mt-2 text-gray-600">The media team has “{x.title || 'your sermon'}”. If you change anything, edit below and send again: the new version replaces the old one. God bless your ministration.</p>
-            <Btn kind="ghost" className="mt-5" onClick={() => setSent(false)}>Edit and send again</Btn>
+            <h2 className="font-heading text-2xl font-bold">Sent. Thank you.</h2>
+            <p className="mt-2 text-gray-600">The media team has “{x.title || 'your sermon'}”. To change it later, even from another phone, open “My sermons” with your phone number and PIN. God bless your ministration.</p>
+            <div className="mt-5 flex flex-wrap justify-center gap-3">
+              <Btn kind="ghost" onClick={() => setSent(false)}>Edit it now</Btn>
+              <Btn kind="soft" onClick={() => { setX(empty()); setEditId(0); setSent(false); window.scrollTo({ top: 0 }); }}>Start a new sermon</Btn>
+            </div>
           </div>
         )}
-        {ok !== false && !sent && (
+        {ok !== false && !sent && mode === 'new' && (
           <>
             <Section n={1} title="The message">
               <F l="Sermon title"><input className={inp} value={x.title} onChange={(e) => set('title', e.target.value)} maxLength={140} placeholder="e.g. The God who restores" /></F>
@@ -184,15 +256,24 @@ export default function Sermon() {
             <Section n={8} title="For the media team">
               <F l="Note" h="optional"><textarea className={inp + ' min-h-[64px]'} rows={2} maxLength={600} value={x.note} onChange={(e) => set('note', e.target.value)} placeholder="e.g. Please show the points beside me, not full screen" /></F>
             </Section>
+            <div id="sign">
+              <Section n={9} title="Sign your sermon" note="So that only you can open and change your sermons later. Use the same phone number and PIN every week.">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <F l="Your phone number"><input className={inp} type="tel" value={me.phone} onChange={(e) => setMe({ ...me, phone: e.target.value })} maxLength={20} placeholder="e.g. 0803 123 4567" autoComplete="tel" /></F>
+                  <F l="PIN" h="4 digits"><input className={inp} type="password" inputMode="numeric" value={me.pin} onChange={(e) => setMe({ ...me, pin: e.target.value.replace(/\D/g, '').slice(0, 4) })} placeholder="Choose 4 digits the first time" /></F>
+                </div>
+                <p className="text-xs text-gray-500">The first time, choose any 4 digits and remember them. Forgot it? Ask the media team to reset it.</p>
+              </Section>
+            </div>
           </>
         )}
       </main>
 
-      {ok !== false && !sent && (
-        <div className="fixed inset-x-0 bottom-0 border-t border-gray-200 bg-white/95 px-4 py-3 backdrop-blur">
+      {ok !== false && !sent && mode === 'new' && (
+        <div className="fixed inset-x-0 bottom-0 z-30 border-t border-gray-200 bg-white/95 px-4 py-3 backdrop-blur">
           <div className="mx-auto flex max-w-2xl items-center gap-3">
             <span className={`flex-1 text-sm ${msg?.bad ? 'text-red-600' : 'text-gray-500'}`}>{msg ? msg.t : 'Your work is kept on this phone as you type.'}</span>
-            <Btn kind="primary" disabled={busy} onClick={send} className="px-5 py-3 text-base">{busy ? 'Sending…' : 'Send to the media team'}</Btn>
+            <Btn kind="primary" disabled={busy} onClick={send} className="px-5 py-3 text-base">{busy ? 'Sending…' : editId ? 'Send the update' : 'Send to the media team'}</Btn>
           </div>
         </div>
       )}
