@@ -8,29 +8,61 @@ import { Btn, inp } from './ui';
  * Ministers sign with the same phone number and PIN as their sermons. Church Studio collects what is sent:
  * each point on screen with its Bible text, and the prayer points for members on WhatsApp after service.
  */
-type Point = { h: string; refs: string };
+type Point = { h: string; refs: string; subs: string };   // subs: one sub-point per line
 type Form = { title: string; service: string; preacher: string; role: string; date: string; note: string; points: Point[] };
 const DRAFT = 'hocfamPrayerDraft', ME = 'hocfamSermonMe';   // the same phone and PIN as the sermon page
 type Mine = { id: number; collected: boolean; at: string; data: any };
-const blank = (): Point => ({ h: '', refs: '' });
+const blank = (): Point => ({ h: '', refs: '', subs: '' });
 function nextSunday() { const d = new Date(); d.setDate(d.getDate() + ((7 - d.getDay()) % 7)); return d.toISOString().slice(0, 10); }
 function empty(): Form { return { title: 'Prayer points', service: 'Sunday Worship Service', preacher: '', role: '', date: nextSunday(), note: '', points: [blank(), blank(), blank()] }; }
 const niceDate = (d: string) => (d ? new Date(d + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) : '');
 
-// "1. Father, open new doors for me (Rev 3:8)" -> { h, refs }. A line that is only a Bible reference goes with the point above it.
+// Pasted text -> points with sub-points. "1. Heading (Ps 100:4)" then "- sub-point" lines under it. Also reads a document
+// with "### 1. Heading" sections: the theme, introduction and "Scriptures:" labels are left out. Without numbers, each line is a point.
 const REF = /^(?:[1-3]\s*)?[A-Za-zÀ-ỹ][A-Za-zÀ-ỹ.]*(?:\s+of\s+[A-Za-z]+)?\s*\d+(?:\s*[:.]\s*\d+(?:\s*[-–]\s*\d+)?)?(?:\s*[;,]\s*(?:(?:[1-3]\s*)?[A-Za-zÀ-ỹ][A-Za-zÀ-ỹ.]*\s*)?\d+(?:\s*[:.]\s*\d+(?:\s*[-–]\s*\d+)?)?)*$/;
-function parsePaste(raw: string): Point[] {
-  const out: Point[] = [];
-  raw.split(/\r?\n/).forEach((line) => {
-    let l = line.replace(/[*_~]/g, '').replace(/^\s*(?:(?:prayer\s*point|point)\s*)?(?:\d{1,2}\s*[.):-]|[•●▪◦\-–—])\s*/i, '').trim();
-    if (!l || (/^(?:today'?s\s+)?prayer\s*points?\b.{0,50}$|:\s*$/i.test(l) && l.length < 60)) return;
-    if (l.length < 50 && REF.test(l)) { if (out.length) out[out.length - 1].refs = [out[out.length - 1].refs, l].filter(Boolean).join('; '); return; }
-    let refs = '';
-    const m = l.match(/[([]([^()[\]]+)[)\]]\s*[.!]?\s*$/);
-    if (m && REF.test(m[1].trim())) { refs = m[1].trim(); l = l.slice(0, m.index).trim(); }
-    out.push({ h: l.replace(/[\s,;:–—-]+$/, ''), refs });
-  });
-  return out;
+const NUM = /^\s*(?:#{1,6}\s*)?(?:(?:prayer\s*point|point|part)\s*)?\d{1,2}\s*[.):]\s+/i, BUL = /^\s*(?:[•●▪◦*\-–—]|[a-h]\s*[.)])\s+/i, HASH = /^\s*#{1,6}\s*/;
+const strip = (l: string) => l.replace(HASH, '').replace(NUM, '').replace(BUL, '').replace(/[*_~]/g, '').trim();
+const allRefs = (t: string) => { const v = t.trim(); return v.length > 0 && REF.test(v) ? v : ''; };
+function tail(l: string) {
+  let m = l.match(/[([]([^()[\]]+)[)\]]\s*[.!]?\s*$/), refs = '';
+  if (m && allRefs(m[1])) { refs = m[1].trim(); l = l.slice(0, m.index).trim(); }
+  else { m = l.match(/\s[-–—|]\s*([^-–—|()]{3,90}?)\s*\.?\s*$/); if (m && allRefs(m[1])) { refs = m[1].trim(); l = l.slice(0, m.index).trim(); } }   // "… - Rev 3:8"
+  return { h: l.replace(/[\s,;:–—-]+$/, ''), refs };
+}
+const cap = (t: string) => (/[a-z]/.test(t) ? t : t.toLowerCase().replace(/^./, (c) => c.toUpperCase()).replace(/\b(god|lord|jesus|christ|holy|spirit|church|body(?= of christ))\b/g, (w) => w.charAt(0).toUpperCase() + w.slice(1)));
+function parsePaste(raw: string): { points: Point[]; title: string } {
+  const lines = raw.replace(/\\([.)\-*#!])/g, '$1').split(/\r?\n/);
+  const out: { h: string; refs: string[]; subs: string[] }[] = [];
+  let title = '', wait: string[] = [], cur: { h: string; refs: string[]; subs: string[] } | null = null;
+  const hashMode = lines.some((l) => HASH.test(l) && NUM.test(l));
+  const nNum = lines.filter((l) => NUM.test(l)).length, nBul = lines.filter((l) => BUL.test(l) && strip(l) && !allRefs(strip(l))).length;
+  const nestMode = !hashMode && nNum > 0 && nBul >= Math.max(2, nNum);   // numbered main points with dashed sub-points under them
+  let skip = hashMode;
+  const sub = (l: string) => l.replace(/\)\s*\.\s*$/, ')');
+  for (const line of lines) {
+    const isHash = HASH.test(line), isNum = NUM.test(line), l = strip(line);
+    if (!l) continue;
+    const th = l.match(/^theme\s*[:\-–]\s*(.+)$/i); if (th && !title) { title = cap(th[1].trim()); continue; }
+    if (l.length < 70 && /:\s*$/.test(l)) continue;
+    if (/^(?:today'?s\s+|apostolic\s+|our\s+)?prayer\s*points?\b.{0,50}$/i.test(l) && l.length < 60 && !isNum) continue;
+    const t = l.replace(/^(?:main\s+|theme\s+)?(?:scriptures?|texts?|bible\s*texts?|refs?|references?)(?:\s*\d)?\s*[:\-–]\s*/i, '').replace(/\.\s*$/, '');
+    if (t.length < 160 && allRefs(t)) {
+      if (skip) continue;
+      if (cur && !cur.subs.length) cur.refs.push(t.trim()); else if (!cur) wait.push(t.trim()); else cur.subs[cur.subs.length - 1] += ' (' + t.trim() + ')';
+      continue;
+    }
+    if (hashMode) {
+      if (isHash) { if (isNum) { const a = tail(l); cur = { h: cap(a.h), refs: a.refs ? [a.refs] : [], subs: [] }; out.push(cur); skip = false; } else { cur = null; skip = true; } continue; }
+      if (skip || !cur) continue;
+      cur.subs.push(sub(l)); continue;
+    }
+    if (nestMode) {
+      if (isNum) { const b = tail(l); cur = { h: cap(b.h), refs: [...wait, ...(b.refs ? [b.refs] : [])], subs: [] }; wait = []; out.push(cur); continue; }
+      if (cur) { cur.subs.push(sub(l)); continue; }
+    }
+    const c = tail(l); cur = { h: c.h, refs: [...wait, ...(c.refs ? [c.refs] : [])], subs: [] }; wait = []; out.push(cur);
+  }
+  return { points: out.map((q) => ({ h: q.h, refs: q.refs.join('; '), subs: q.subs.join('\n') })), title };
 }
 
 const label = 'mb-1.5 block text-sm font-semibold text-gray-800';
@@ -56,7 +88,7 @@ function F({ l, h, children }: { l: string; h?: string; children: React.ReactNod
 export default function Prayer() {
   const k = useMemo(() => new URLSearchParams(window.location.search).get('k') || '', []);
   const [ok, setOk] = useState<null | boolean>(null);
-  const [x, setX] = useState<Form>(() => { try { const d = JSON.parse(localStorage.getItem(DRAFT) || 'null'); if (d && d.points) return { ...empty(), ...d }; } catch (e) { /* new */ } return empty(); });
+  const [x, setX] = useState<Form>(() => { try { const d = JSON.parse(localStorage.getItem(DRAFT) || 'null'); if (d && d.points) return { ...empty(), ...d, points: d.points.map((p: any) => ({ h: p.h || '', refs: p.refs || '', subs: p.subs || '' })) }; } catch (e) { /* new */ } return empty(); });
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ t: string; bad?: boolean } | null>(null);
   const [sent, setSent] = useState(false);
@@ -81,7 +113,7 @@ export default function Prayer() {
   };
   const openMine = (m: Mine) => {
     const d = m.data || {};
-    setX({ ...empty(), ...d, points: (d.points || []).map((p: any) => ({ h: p.h || '', refs: p.refs || '' })) });
+    setX({ ...empty(), ...d, points: (d.points || []).map((p: any) => ({ h: p.h || '', refs: p.refs || '', subs: Array.isArray(p.subs) ? p.subs.join('\n') : '' })) });
     setEditId(m.id); setMode('new'); setSent(false); setMsg(null); window.scrollTo({ top: 0, behavior: 'smooth' });
   };
   const startNew = () => { if (!window.confirm('Start new prayer points? What is on this page now is cleared (it stays with the media team if you sent it).')) return; setX(empty()); setEditId(0); setSent(false); setMsg(null); window.scrollTo({ top: 0 }); };
@@ -102,14 +134,14 @@ export default function Prayer() {
   const movePt = (i: number) => setX((o) => { if (i < 1) return o; const p = o.points.slice(); [p[i - 1], p[i]] = [p[i], p[i - 1]]; return { ...o, points: p }; });
   const delPt = (i: number) => { const p = x.points[i]; if (p.h && !window.confirm('Remove this prayer point?')) return; setX((o) => ({ ...o, points: o.points.filter((_, j) => j !== i) })); };
   const addPasted = () => {
-    const add = parsePaste(paste); if (!add.length) return;
-    setX((o) => ({ ...o, points: [...o.points.filter((p) => p.h.trim() || p.refs.trim()), ...add] }));
+    const r = parsePaste(paste), add = r.points; if (!add.length) return;
+    setX((o) => ({ ...o, title: r.title && (!o.title || o.title === 'Prayer points') ? r.title : o.title, points: [...o.points.filter((p) => p.h.trim() || p.refs.trim() || p.subs.trim()), ...add] }));
     setPaste(''); setShowPaste(false);
   };
 
   const send = async () => {
     setMsg(null);
-    const pts = x.points.map((p) => ({ h: p.h.trim(), refs: p.refs.trim() })).filter((p) => p.h || p.refs);
+    const pts = x.points.map((p) => ({ h: p.h.trim(), refs: p.refs.trim(), subs: (p.subs || '').split(/\r?\n/).map((t) => t.replace(/^\s*(?:[•●▪◦*\-–—]|\d{1,2}\s*[.)]|[a-h]\s*[.)])\s+/i, '').trim()).filter(Boolean).slice(0, 40) })).filter((p) => p.h || p.refs || p.subs.length);
     if (!pts.length) { setMsg({ t: 'Type at least one prayer point.', bad: true }); return; }
     if (!meOk) { setMsg({ t: 'Type your phone number and 4-digit PIN at the bottom of the page.', bad: true }); document.getElementById('sign')?.scrollIntoView({ behavior: 'smooth' }); return; }
     setBusy(true);
@@ -160,7 +192,7 @@ export default function Prayer() {
                   <div key={m.id} className="flex flex-col gap-3 rounded-xl border border-[#e7e1d6] p-4 sm:flex-row sm:items-center">
                     <div className="min-w-0 flex-1">
                       <b className="block break-words font-heading text-lg leading-snug">{m.data?.title || 'Prayer points'}</b>
-                      <span className="block text-sm text-gray-500">{[niceDate(m.data?.date), (m.data?.points || []).length + ' points'].filter(Boolean).join(' · ')}</span>
+                      <span className="block text-sm text-gray-500">{[niceDate(m.data?.date), (m.data?.points || []).length + ' points' + ((m.data?.points || []).some((q: any) => (q.subs || []).length) ? ' with sub-points' : '')].filter(Boolean).join(' · ')}</span>
                       <span className={`mt-1 inline-block rounded-full px-2 py-0.5 text-xs font-semibold ${m.collected ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>{m.collected ? 'With the media team' : 'Waiting for the media team'}</span>
                     </div>
                     <Btn kind="ghost" onClick={() => openMine(m)}>Open and edit</Btn>
@@ -208,7 +240,7 @@ export default function Prayer() {
             <Section n={2} title="Prayer points" note="Each point is shown on the screen with its Bible text, and sent to members after service.">
               {showPaste ? (
                 <div className="space-y-3 rounded-xl border border-[#ece6db] bg-[#faf8f4] p-3">
-                  <F l="Paste your prayer points" h="one per line; put the Bible text in brackets"><textarea className={inp + ' min-h-[140px] leading-relaxed'} rows={6} value={paste} onChange={(e) => setPaste(e.target.value)} placeholder={'Father, thank You for keeping us this week (Psalm 121:7-8)\nEvery closed door in my life, open in Jesus’ name (Rev 3:8)'} /></F>
+                  <F l="Paste your prayer points" h="number the main points, and put a dash before each sub-point"><textarea className={inp + ' min-h-[140px] leading-relaxed'} rows={6} value={paste} onChange={(e) => setPaste(e.target.value)} placeholder={'1. Prayers of thanksgiving (Psalm 100:4)\n- Father, I thank You for Your faithfulness\n- Lord, receive all the glory (Psalm 34:1)\n2. Prayers for divine favour (Psalm 5:12)\n- Lord, remember me for good'} /></F>
                   <div className="flex gap-2"><Btn kind="primary" onClick={addPasted}>Add these points</Btn><Btn kind="ghost" onClick={() => setShowPaste(false)}>Cancel</Btn></div>
                 </div>
               ) : (
@@ -223,6 +255,7 @@ export default function Prayer() {
                   </div>
                   <textarea className={inp + ' min-h-[64px] leading-relaxed'} rows={2} value={p.h} onChange={(e) => setPt(i, { h: e.target.value })} maxLength={300} placeholder="e.g. Father, open every closed door in my life this month" />
                   <F l="Bible text" h="optional"><input className={inp} value={p.refs} onChange={(e) => setPt(i, { refs: e.target.value })} maxLength={160} placeholder="e.g. Revelation 3:8; Isaiah 43:19" /></F>
+                  <F l="Sub-points" h="optional, one on each line"><textarea className={inp + ' min-h-[96px] leading-relaxed'} rows={4} value={p.subs} onChange={(e) => setPt(i, { subs: e.target.value })} placeholder={'Father, I thank You for Your faithfulness over my life\nLord, receive all the glory for every testimony (Psalm 34:1)'} /></F>
                 </div>
               ))}
               <button type="button" onClick={() => set('points', [...x.points, blank()])} className="w-full rounded-xl border border-dashed border-primary-300 bg-primary-50/50 py-3 font-semibold text-primary-800">Add a prayer point</button>
