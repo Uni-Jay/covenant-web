@@ -28,6 +28,7 @@ const MyRegister = lazy(() => import('./Portal').then((m) => ({ default: m.MyReg
 const MyCheckin = lazy(() => import('./Portal').then((m) => ({ default: m.MyCheckin })));
 const Birthday = lazy(() => import('./Birthday'));
 const Sermon = lazy(() => import('./Sermon'));
+const Prayer = lazy(() => import('./Prayer'));
 const Message = lazy(() => import('./Message'));
 const Welcome = lazy(() => import('./Portal').then((m) => ({ default: m.Welcome })));
 
@@ -63,5 +64,6 @@ export const cmsRoutes = [
   <Route key="welcome" path="/welcome" element={<S><Welcome /></S>} />,
   <Route key="birthday" path="/birthday" element={<S><Birthday /></S>} />,
   <Route key="sermon" path="/sermon" element={<S><Sermon /></S>} />,
+  <Route key="prayer" path="/prayer" element={<S><Prayer /></S>} />,
   <Route key="message" path="/message" element={<S><Message /></S>} />,
 ];
