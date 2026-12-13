@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FaCheckCircle } from 'react-icons/fa';
 import { cms, errText } from './lib';
+import { sermonParse, sermonPdfLines } from './sermonParse';
 import { Btn, inp } from './ui';
 
 /**
@@ -16,7 +17,7 @@ type Form = {
   points: Point[];
 };
 const DRAFT = 'hocfamSermonDraft', ME = 'hocfamSermonMe';
-type Mine = { id: number; collected: boolean; at: string; data: any };
+type Mine = { id: number; collected: boolean; at: string; data: any; pdfName?: string };
 const VERSIONS = ['KJV', 'NKJV', 'AMP', 'NIV', 'NLT', 'ESV', 'MSG', 'GNT', 'YOR'];
 const blankPoint = (): Point => ({ h: '', refs: '', body: '', illus: '', subTitle: '', subs: [] });
 function nextSunday() { const d = new Date(); d.setDate(d.getDate() + ((7 - d.getDay()) % 7)); return d.toISOString().slice(0, 10); }
@@ -61,6 +62,42 @@ export default function Sermon() {
   const [mineErr, setMineErr] = useState('');
   const [mineBusy, setMineBusy] = useState(false);
   const first = useRef(true);
+  const [pdf, setPdf] = useState<{ name: string; data: string; size: number } | null>(null);
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const [pdfNote, setPdfNote] = useState<{ t: string; bad?: boolean } | null>(null);
+  const [pdfRemove, setPdfRemove] = useState(false);
+  const [hadPdf, setHadPdf] = useState('');
+  const pdfInput = useRef<HTMLInputElement>(null);
+  // The preacher's own PDF: the words are read on this phone and fill the form; the PDF itself also goes to the media team
+  const readPdf = async (f: File) => {
+    setPdfNote(null);
+    if (!/\.pdf$/i.test(f.name) && f.type !== 'application/pdf') { setPdfNote({ t: 'Please choose a PDF file.', bad: true }); return; }
+    setPdfBusy(true);
+    try {
+      const buf = new Uint8Array(await f.arrayBuffer());
+      const lib: any = await import('pdfjs-dist');
+      const worker: any = await import('pdfjs-dist/build/pdf.worker.min.mjs?url');
+      lib.GlobalWorkerOptions.workerSrc = worker.default;
+      let lines: any[] = [];
+      try { lines = await sermonPdfLines(lib, buf.slice()); } catch (e) { lines = []; }
+      const words = lines.reduce((a, l) => a + String(l.t || '').length, 0);
+      const data = f.size <= 6 * 1024 * 1024 ? await new Promise<string>((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).replace(/^data:[^;]*;/, 'data:application/pdf;')); r.onerror = rej; r.readAsDataURL(f); }) : '';
+      if (data) { setPdf({ name: f.name, data, size: f.size }); setPdfRemove(false); }
+      if (words < 40) { setPdfNote({ t: data ? 'This PDF is a scan (a picture of the pages), so its words cannot be read here. It will still go to the media team with your sermon. Please type at least the title below.' : 'This PDF is a scan and bigger than 6 MB, so it cannot be sent. Please type the sermon below.', bad: !data }); return; }
+      const sp: any = sermonParse(lines);
+      const has = x.title.trim() || x.intro.trim() || x.points.some((p) => p.h.trim() || p.body.trim());
+      if (has && !window.confirm('Fill the form from “' + f.name + '”? What you have typed here will be replaced.')) { setPdfNote({ t: data ? 'The PDF is attached. The form was left as you typed it.' : 'The form was left as you typed it.' }); return; }
+      setX((o) => ({ ...o,
+        title: sp.title || o.title || f.name.replace(/\.pdf$/i, ''), subtitle: sp.subtitle || '', series: sp.series || o.series, preacher: sp.preacher || o.preacher, role: sp.role || o.role,
+        date: sp.date || o.date, service: sp.service || o.service, text: sp.text || '', version: VERSIONS.indexOf(sp.version) >= 0 ? sp.version : o.version,
+        intro: sp.intro || '', apply: sp.apply || '', conclusion: sp.conclusion || '', prayers: sp.prayers || '', declaration: sp.declaration || '', altar: sp.altar || '',
+        memory: sp.memory || '', memoryText: sp.memoryText || '', verses: sp.verses || '',
+        points: (sp.points || []).length ? sp.points.map((q: any) => ({ ...blankPoint(), h: q.h || '', refs: q.refs || '', body: q.body || '', illus: q.illus || '', subs: (q.subs || []).map((u: any) => ({ h: u.h || '', refs: u.refs || '', body: u.body || '' })) })) : [blankPoint()] }));
+      const n = sp.counts?.points || 0, ns = sp.counts?.subs || 0;
+      setPdfNote({ t: 'Filled from “' + f.name + '”: ' + (n ? n + ' point' + (n === 1 ? '' : 's') + (ns ? ' and ' + ns + ' sub-point' + (ns === 1 ? '' : 's') : '') : 'the title and text') + '. Please check each part below before you send.' + (data ? ' Your PDF goes to the media team too.' : ' (The PDF is bigger than 6 MB, so only the typed sermon will be sent.)') });
+    } catch (e) { setPdfNote({ t: 'That PDF could not be opened. Please try another copy, or type the sermon below.', bad: true }); }
+    finally { setPdfBusy(false); if (pdfInput.current) pdfInput.current.value = ''; }
+  };
   useEffect(() => { try { localStorage.setItem(ME, JSON.stringify(me)); } catch (e) { /* full */ } }, [me]);
   useEffect(() => { try { localStorage.setItem(DRAFT + 'Id', String(editId || '')); } catch (e) { /* full */ } }, [editId]);
   const meOk = me.phone.replace(/\D/g, '').length >= 10 && /^\d{4}$/.test(me.pin);
@@ -75,7 +112,7 @@ export default function Sermon() {
     const d = m.data || {};
     setX({ ...empty(), ...d, apply: (d.apply || []).join('\n'), prayers: (d.prayers || []).join('\n'), verses: (d.verses || []).join('\n'),
       points: (d.points || []).map((p: any) => ({ ...blankPoint(), ...p, subs: p.subs || [] })) });
-    setEditId(m.id); setMode('new'); setSent(false); setMsg(null); window.scrollTo({ top: 0, behavior: 'smooth' });
+    setEditId(m.id); setMode('new'); setSent(false); setMsg(null); setPdf(null); setPdfRemove(false); setPdfNote(null); setHadPdf(m.pdfName || ''); window.scrollTo({ top: 0, behavior: 'smooth' });
   };
   const startNew = () => { if (!window.confirm('Start a new sermon? What is on this page now is cleared (it stays saved with the media team if you sent it).')) return; setX(empty()); setEditId(0); setSent(false); setMsg(null); window.scrollTo({ top: 0 }); };
 
@@ -98,13 +135,14 @@ export default function Sermon() {
 
   const send = async () => {
     setMsg(null);
-    if (!x.title.trim() && !x.points.some((p) => p.h.trim())) { setMsg({ t: 'Type the sermon title first.', bad: true }); window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+    if (!x.title.trim() && !x.points.some((p) => p.h.trim()) && !pdf) { setMsg({ t: 'Type the sermon title first.', bad: true }); window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
     if (!meOk) { setMsg({ t: 'Type your phone number and a 4-digit PIN at the bottom of the page.', bad: true }); document.getElementById('sign')?.scrollIntoView({ behavior: 'smooth' }); return; }
     setBusy(true);
     try {
-      const body = { k, ...me, id: editId || undefined, ...x, points: x.points.map(({ showIllus, ...p }) => ({ ...p, subs: p.subs.filter((s) => s.h.trim() || s.body.trim()) })).filter((p) => p.h.trim() || p.body.trim() || p.subs.length) };
+      const body = { k, ...me, id: editId || undefined, pdf: pdf ? pdf.data : undefined, pdfName: pdf ? pdf.name : undefined, pdfRemove: pdfRemove || undefined, ...x, points: x.points.map(({ showIllus, ...p }) => ({ ...p, subs: p.subs.filter((s) => s.h.trim() || s.body.trim()) })).filter((p) => p.h.trim() || p.body.trim() || p.subs.length) };
       const r: any = await cms.post('/public/sermon-prep', body);
       if (r && r.id) setEditId(r.id);
+      if (pdf) { setHadPdf(pdf.name); setPdf(null); } if (pdfRemove) setHadPdf('');
       setSent(true); window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (e) { setMsg({ t: errText(e, 'Couldn’t send. Check your internet and try again. Your work is kept on this phone.'), bad: true }); }
     finally { setBusy(false); }
@@ -149,7 +187,7 @@ export default function Sermon() {
                     <div className="min-w-0 flex-1">
                       <b className="block break-words font-heading text-lg leading-snug">{m.data?.title || '(no title)'}</b>
                       <span className="block text-sm text-gray-500">{[m.data?.date ? new Date(m.data.date + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) : '', m.data?.service].filter(Boolean).join(' · ')}</span>
-                      <span className={`mt-1 inline-block rounded-full px-2 py-0.5 text-xs font-semibold ${m.collected ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>{m.collected ? 'With the media team' : 'Waiting for the media team'}</span>
+                      <span className={`mt-1 inline-block rounded-full px-2 py-0.5 text-xs font-semibold ${m.collected ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>{m.collected ? 'With the media team' : 'Waiting for the media team'}</span>{m.pdfName && <span className="ml-2 mt-1 inline-block rounded-full bg-primary-50 px-2 py-0.5 text-xs font-semibold text-primary-800">PDF attached</span>}
                     </div>
                     <Btn kind="ghost" onClick={() => openMine(m)}>Open and edit</Btn>
                   </div>
@@ -183,6 +221,24 @@ export default function Sermon() {
         )}
         {ok !== false && !sent && mode === 'new' && (
           <>
+            <section className="rounded-2xl border border-[#e7e1d6] bg-white p-5 shadow-sm md:p-6">
+              <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+                <div className="flex-1">
+                  <h2 className="font-heading text-xl font-bold text-gray-900">Have your sermon as a PDF?</h2>
+                  <p className="mt-1 text-sm text-gray-500">Upload it and the form below fills itself: title, scriptures, introduction, each point with its sub-points, conclusion and prayers. Check it, then send. The PDF goes to the media team too.</p>
+                </div>
+                <input ref={pdfInput} type="file" accept="application/pdf,.pdf" className="hidden" onChange={(e) => { const f = e.target.files && e.target.files[0]; if (f) readPdf(f); }} />
+                <Btn kind="primary" disabled={pdfBusy} onClick={() => pdfInput.current?.click()} className="shrink-0 py-3">{pdfBusy ? 'Reading the PDF…' : pdf ? 'Choose another PDF' : 'Upload PDF'}</Btn>
+              </div>
+              {(pdf || (hadPdf && !pdfRemove)) && (
+                <div className="mt-4 flex items-center gap-3 rounded-xl border border-[#ece6db] bg-[#faf8f4] px-4 py-3 text-sm">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary-800 text-[11px] font-bold text-white">PDF</span>
+                  <span className="min-w-0 flex-1"><b className="block truncate text-gray-900">{pdf ? pdf.name : hadPdf}</b><span className="text-gray-500">{pdf ? (pdf.size < 1048576 ? Math.max(1, Math.round(pdf.size / 1024)) + ' KB' : (pdf.size / 1048576).toFixed(1) + ' MB') + ' · goes with your sermon' : 'Already with the media team'}</span></span>
+                  <button type="button" className="font-semibold text-gray-600 underline" onClick={() => { if (pdf) setPdf(null); else setPdfRemove(true); }}>Remove</button>
+                </div>
+              )}
+              {pdfNote && <p className={`mt-3 rounded-lg p-3 text-sm ${pdfNote.bad ? 'bg-red-50 text-red-700' : 'bg-emerald-50 text-emerald-800'}`}>{pdfNote.t}</p>}
+            </section>
             <Section n={1} title="The message">
               <F l="Sermon title"><input className={inp} value={x.title} onChange={(e) => set('title', e.target.value)} maxLength={140} placeholder="e.g. The God who restores" /></F>
               <F l="Subtitle or theme line" h="optional"><input className={inp} value={x.subtitle} onChange={(e) => set('subtitle', e.target.value)} maxLength={160} placeholder="e.g. Recovering all that the enemy stole" /></F>
