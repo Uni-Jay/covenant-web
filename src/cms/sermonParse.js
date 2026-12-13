@@ -7,10 +7,10 @@
 (function (root) {
   'use strict';
   var BOOK = '(?:[1-3]\\s*|I{1,3}\\s+|First\\s+|Second\\s+|Third\\s+)?(?:Gen(?:esis)?|Ex(?:od(?:us)?)?|Lev(?:iticus)?|Num(?:bers)?|Deut(?:eronomy)?|Josh(?:ua)?|Judg(?:es)?|Ruth|Sam(?:uel)?|Kings?|Kgs|Chron(?:icles)?|Chr|Ezra|Neh(?:emiah)?|Esth(?:er)?|Job|Ps(?:a|alm|alms|s)?|Prov(?:erbs)?|Pro|Eccl(?:esiastes)?|Ecc|Song(?:\\s+of\\s+(?:Songs|Solomon))?|Isa(?:iah)?|Jer(?:emiah)?|Lam(?:entations)?|Ezek(?:iel)?|Eze|Dan(?:iel)?|Hos(?:ea)?|Joel|Amos|Obad(?:iah)?|Jon(?:ah)?|Mic(?:ah)?|Nah(?:um)?|Hab(?:akkuk)?|Zeph(?:aniah)?|Hag(?:gai)?|Zech(?:ariah)?|Zec|Mal(?:achi)?|Matt(?:hew)?|Mt|Mark|Mk|Luke|Lk|John|Jn|Acts|Rom(?:ans)?|Cor(?:inthians)?|Gal(?:atians)?|Eph(?:esians)?|Phil(?:ippians)?|Col(?:ossians)?|Thess(?:alonians)?|Tim(?:othy)?|Tit(?:us)?|Philem(?:on)?|Heb(?:rews)?|Jas|James|Pet(?:er)?|Jude|Rev(?:elation)?)';
-  var REF1 = BOOK + '\\.?\\s*\\d{1,3}(?:\\s*(?::|\\.|\\s+v(?:s|v)?\\.?|\\s+verses?)\\s*\\d{1,3}(?:\\s*[-–—]\\s*\\d{1,3})?(?:\\s*,\\s*\\d{1,3}(?:\\s*[-–—]\\s*\\d{1,3})?(?!\\s*(?:[A-Za-z]|\\d{0,2}\\s*[A-Za-z])))*)?';
+  var REF1 = BOOK + '\\.?\\s*\\d{1,3}(?:\\s*[-–—]\\s*\\d{1,3}(?!\\s*:)|\\s*(?::|\\.|\\s+v(?:s|v)?\\.?|\\s+verses?)\\s*\\d{1,3}(?:\\s*[-–—]\\s*\\d{1,3})?(?:\\s*,\\s*\\d{1,3}(?:\\s*[-–—]\\s*\\d{1,3})?(?!\\s*(?:[A-Za-z]|\\d{0,2}\\s*[A-Za-z])))*)?';
   var REF_ONE = new RegExp('^' + REF1 + '$', 'i');
   var REF_ANY = new RegExp(REF1, 'gi');
-  var REFS_ONLY = new RegExp('^(?:' + REF1 + ')(?:\\s*(?:;|,|&|and)\\s*(?:' + REF1 + '))*\\.?$', 'i');
+  var REFS_ONLY = new RegExp('^(?:' + REF1 + ')(?:\\s*(?:;|,|&|and|·|\\||/)\\s*(?:' + REF1 + '))*\\.?$', 'i');
 
   function clean(t) {
     return String(t || '').replace(/ /g, ' ').replace(/[‘’]/g, '\'').replace(/[“”]/g, '"').replace(/…/g, '...')
@@ -19,6 +19,7 @@
   }
   function refsIn(t) { var m = String(t).match(REF_ANY) || []; return m.map(function (r) { return tidyRef(r); }); }
   function tidyRef(r) {
+    if (!/[a-z]/.test(r)) r = String(r).toLowerCase().replace(/(^|\s)([a-z])/g, function (m, a, b) { return a + b.toUpperCase(); });
     return String(r).trim().replace(/\s+/g, ' ').replace(/\s*[-–—]\s*/g, '-').replace(/\s*:\s*/g, ':')
       .replace(/^(\d{1,3})\s*(?=\D)/, '$1 ')                                                                                  // 1John -> 1 John
       .replace(/^(First|Second|Third)\s+/i, function (w) { return { first: '1 ', second: '2 ', third: '3 ' }[w.trim().toLowerCase()]; })
@@ -65,7 +66,7 @@
     var pages = out.length ? out[out.length - 1].page : 1;
     var rep = Object.keys(seen).filter(function (k) { return seen[k] >= 2 && k.length < 60 && k.length > 6; });
     out.forEach(function (l) { rep.forEach(function (k) { var low = l.t.toLowerCase().replace(/\d+/g, '#'); if (low.length > k.length + 8 && low.indexOf(k) === 0) l.t = l.t.slice(k.length).trim(); }); });
-    out = out.filter(function (l) { var k = l.t.toLowerCase().replace(/\d+/g, '#'); return !(/^(page\s*)?#(\s*(of|\/)\s*#)?$/.test(k)) && !(pages >= 3 && seen[k] >= Math.max(3, pages * 0.6) && l.t.length < 90); });
+    out = out.filter(function (l) { var k = l.t.toLowerCase().replace(/\d+/g, '#'); return !(/^(page\s*)?#(\s*(of|\/)\s*#)?$/.test(k)) && !/^[^\w]*\d{1,3}[^\w]*$/.test(l.t) && !(pages >= 3 && seen[k] >= Math.max(3, pages * 0.6) && l.t.length < 90); });
     return out;
   }
 
@@ -78,7 +79,10 @@
     ['declaration', /^(?:declarations?|confessions?|prophetic\s+declarations?|let\s+us\s+declare|declare)\b/i],
     ['altar', /^(?:altar\s+call|salvation\s+call|call\s+to\s+salvation|invitation|sinner'?s\s+prayer)\b/i],
     ['verses', /^(?:other\s+|additional\s+|supporting\s+|related\s+|further\s+)(?:scriptures?|references|bible\s+(?:texts|references|readings))\b/i],
-    ['body', /^(?:main\s+points?|the\s+points?|sermon\s+(?:outline|body|points)|outline|message|body\s+of\s+(?:the\s+)?(?:sermon|message)|exposition)\b/i]
+    ['outline', /^(?:outline(?:\s*(?:&|and)\s*timing)?|sermon\s+outline|(?:sermon\s+)?at\s+a\s+glance|contents|table\s+of\s+contents)$/i],
+    ['texts', /^(?:main|key|bible|sermon|anchor)\s+(?:texts?|scriptures?)$|^(?:texts|scriptures)$/i],
+    ['benediction', /^(?:benediction|the\s+grace|closing\s+prayer|dismissal)$/i],
+    ['body', /^(?:main\s+points?|the\s+points?|sermon\s+(?:body|points)|message|body\s+of\s+(?:the\s+)?(?:sermon|message)|exposition)\b/i]
   ];
   var LABELS = [
     ['title', /^(?:sermon\s+|message\s+)?(?:title|topic|theme|subject)\s*[:\-–—]\s*(.*)$/i],
@@ -89,7 +93,9 @@
     ['date', /^(?:date|day)\s*[:\-–—]\s*(.*)$/i],
     ['service', /^(?:service|programme|program|occasion)\s*[:\-–—]\s*(.*)$/i],
     ['memory', /^(?:memory|golden|key)\s+(?:verse|text)\s*[:\-–—]?\s*(.*)$/i],
-    ['text', /^(?:main\s+|key\s+|anchor\s+|sermon\s+|bible\s+|opening\s+)?(?:texts?|scriptures?|readings?|references?|bible\s+readings?)\s*[:\-–—]\s*(.*)$/i]
+    ['text', /^(?:main\s+|key\s+|anchor\s+|sermon\s+|bible\s+|opening\s+)?(?:texts?|scriptures?|readings?|references?|bible\s+readings?)\s*[:\-–—]\s*(.*)$/i],
+    ['verses', /^(?:supporting|other|additional|related|further)\s+(?:texts?|scriptures?|references?|readings?)\s*[:\-–—]\s*(.*)$/i],
+    ['bigidea', /^(?:big\s+idea|key\s+thought|central\s+(?:idea|truth)|summary)\s*[:\-–—]\s*(.*)$/i]
   ];
   var MAIN_NUM = /^(?:(?:main\s+)?point\s*(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|[ivx]{1,4})\b\s*[:.)\-–—]?\s*|(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)(?:ly)?(?:\s+point)?\s*[:.,\-–—]\s*))(.*)$/i;
   var NUM = /^(\d{1,2})\s*[.):]\s+(.+)$/, ROMAN = /^([IVX]{1,5})\s*[.):]\s+(.+)$/, LETTER = /^\(?([a-hj-z])\s*[.)]\s+(.+)$/i, LROMAN = /^\(?(i{1,3}|iv|v|vi{1,3}|ix|x)\s*[.)]\s+(.+)$/, BULLET = /^(?:•|[-–—*>]|o)\s+(.+)$/;
@@ -106,18 +112,34 @@
     return y + '-' + String(mo).padStart(2, '0') + '-' + String(d).padStart(2, '0');
   }
 
+  var PERSON = /^(?:by\s+)?(?:pastor|pst\.?|rev\.?|reverend|apostle|evangelist|bishop|prophet(?:ess)?|dr\.?|deacon(?:ess)?|elder)\s+[A-Z]/i;
+  var DROP = /^(?:[·•\-–—\s]*)(?:full\s+sermon|preacher'?s\s+(?:notes|edition)(?:\s*[·|-].*)?|notes|sermon\s+journal|preacher'?s\s+copy)$|^[·•◆\s]+$/i;
   function sermonParse(input) {
+    var cover = null;
     var lines = typeof input === 'string'
       ? (function () { var gap = 1, o = []; String(input).split(/\r?\n/).forEach(function (r) { var t = clean(r.replace(/^#{1,6}\s*/, '').replace(/\*\*/g, '')); if (!t) { gap = 2; return; } o.push({ t: t, size: 10, bold: /^#{1,6}\s/.test(r) || /^\*\*.+\*\*$/.test(r.trim()), gap: gap }); gap = 1; }); return o; })()
       : (input || []).map(function (l) { return { t: clean(l.t), size: l.size || 10, bold: !!l.bold, gap: l.gap == null ? 1 : l.gap, x: l.x, xe: l.xe, page: l.page }; }).filter(function (l) { return l.t; });
     if (typeof input !== 'string') {
+      var t0 = {}; lines.forEach(function (l) { var k = Math.round(l.size * 2) / 2; t0[k] = (t0[k] || 0) + l.t.length; });
+      var body0 = +Object.keys(t0).sort(function (a, b) { return t0[b] - t0[a]; })[0] || 10;
       var maxXe = lines.reduce(function (a, l) { return Math.max(a, l.xe || 0); }, 0), joined = [];
       (input || []).forEach(function (l) { var t = clean(l.t); if (!t) return; var prev = joined[joined.length - 1];
         var open = prev && (prev.t.split('(').length > prev.t.split(')').length);
-        if (prev && l.page === prev.page && l.gap < 1.5 && !!l.bold === !!prev.bold && Math.abs((l.size || 10) - (prev.size || 10)) < 1 &&
-            (open || (maxXe && prev.xe > maxXe * 0.8)) && !/^(?:\(?[a-z0-9]{1,3}[.)]|•|[-–—*]\s|point\b)/i.test(t)) { prev.t += (/-$/.test(prev.t) ? '' : ' ') + t; prev.xe = l.xe; }
+        var sameSize = prev && Math.abs((l.size || 10) - (prev.size || 10)) < 0.7;
+        var inQuote = prev && /^["“]/.test(prev.t) && !/["”][^"”]{0,40}$/.test(prev.t.slice(1));
+        var bigHead = prev && sameSize && l.size >= body0 * 1.5 && l.gap < 1.7;   // a heading set on two lines
+        if (prev && l.page === prev.page && sameSize && (bigHead || inQuote && l.gap < 1.75 || (l.gap < 1.75 && !!l.bold === !!prev.bold &&
+            (open || (maxXe && prev.xe > maxXe * 0.8)) && !/^(?:\(?[a-z0-9]{1,3}[.)]|•|[-–—*]\s|point\b)/i.test(t)))) { prev.t += (/[-–—]$/.test(prev.t) && !bigHead ? '' : ' ') + t; prev.xe = l.xe; }
         else joined.push({ t: t, size: l.size || 10, bold: !!l.bold, gap: l.gap == null ? 1 : l.gap, xe: l.xe, x: l.x, page: l.page }); });
       lines = joined;
+      // a cover page (designed sermon booklets): its big words are the title, the name on it is the preacher
+      var pages = lines.length ? lines[lines.length - 1].page : 1, p1 = lines.filter(function (l) { return l.page === 1; });
+      var p1max = p1.reduce(function (a, l) { return Math.max(a, l.size); }, 0);
+      if (pages >= 3 && p1.length && p1.length <= 16 && p1max >= body0 * 2.4) {
+        cover = { title: p1.filter(function (l) { return l.size >= p1max * 0.7; }).map(function (l) { return l.t; }).join(' ').replace(/\s+/g, ' ').trim(), preacher: '' };
+        p1.forEach(function (l) { if (!cover.preacher && PERSON.test(l.t) && l.t.length < 60) cover.preacher = l.t; });
+        lines = lines.filter(function (l) { return l.page !== 1; });
+      }
       var xs = {}; lines.forEach(function (l) { if (l.x != null) { var k = Math.round(l.x / 4) * 4; xs[k] = (xs[k] || 0) + l.t.length; } });
       var left = +Object.keys(xs).sort(function (a, b) { return xs[b] - xs[a]; })[0];
       if (!isNaN(left)) lines.forEach(function (l) { if (l.x != null && l.x > left + 9 && l.x < left + 60) l.indent = true; });   // list items whose bullets are drawn, not typed
@@ -125,7 +147,14 @@
     var tally = {}; lines.forEach(function (l) { var k = Math.round(l.size * 2) / 2; tally[k] = (tally[k] || 0) + l.t.length; });
     var body = +Object.keys(tally).sort(function (a, b) { return tally[b] - tally[a]; })[0] || 10;
     var S = { title: '', subtitle: '', series: '', preacher: '', role: '', date: '', service: '', text: '', version: '', intro: '', points: [], apply: [], conclusion: '', prayers: [], declaration: '', altar: '', memory: '', memoryText: '', verses: [] };
-    var sec = 'top', pt = null, sub = null, mainKind = '', lastList = null, autoTitle = false;
+    var sec = 'top', pt = null, sub = null, mainKind = '', lastList = null, autoTitle = false, ptSize = 0, pendingMain = false, pendingTitle = false, outline = [], bene = '';
+    if (cover) { if (cover.title) { S.title = capsFix(cover.title); autoTitle = true; } if (cover.preacher) S.preacher = cover.preacher.replace(/^by\s+/i, ''); }
+    function isBul(l) { return !!l && (BULLET.test(l.t) || (l.indent && Math.abs(l.size - body) < 1 && !l.bold && !/^["“]/.test(l.t))); }
+    function groupLong(k) {   // a list of stories stays explanation; a list of short lines becomes sub-points
+      var a = k; while (a > 0 && isBul(lines[a - 1])) a--; var z = k; while (z < lines.length - 1 && isBul(lines[z + 1])) z++;
+      for (var q = a; q <= z; q++) if (lines[q].t.length > 180) return true; return false;
+    }
+    function addRefs(o, rs) { var have = String(o.refs || '').split(/;\s*/).filter(Boolean); rs.forEach(function (r) { if (have.indexOf(r) < 0) have.push(r); }); o.refs = have.join('; '); }
     var CHURCH = /\b(ministry|ministries|church|chapel|assembly|cathedral|fellowship|tabernacle|parish|sermon\s+notes?|bible\s+study\s+outline)\b/i;
     var big = lines.slice(0, 12).reduce(function (a, l) { return !a || l.size > a.size ? l : a; }, null);
 
@@ -149,15 +178,46 @@
 
     for (var i = 0; i < lines.length; i++) {
       var l = lines[i], t = l.t, low = t.toLowerCase(), m, hd = heading(l, body);
+      if (DROP.test(t) || /^estimated\s+(?:length|time)\b/i.test(t)) continue;
+      if (sec === 'end') continue;
+      // small capital labels above headings: "POINT ONE", "INTRODUCTION", "SERMON AT A GLANCE"
+      var eyebrow = l.size <= body * 0.85 && /[A-Z]/.test(t) && t === t.toUpperCase() && t.length <= 40 && !isRefs(t);
+      if (eyebrow) {
+        var em = t.match(MAIN_NUM);
+        if (em && !(em[3] || '').trim()) { pendingMain = true; continue; }
+        if (/at\s+a\s+glance|^the\s+message$|^sermon$/i.test(t)) { pendingTitle = true; continue; }
+        var eb = null; for (var e2 = 0; e2 < SECTIONS.length && !eb; e2++) if (SECTIONS[e2][1].test(t.replace(/[:.]+$/, ''))) eb = SECTIONS[e2][0];
+        if (eb) { sec = eb === 'body' ? 'body' : eb; if (eb !== 'body') { pt = null; sub = null; } continue; }
+        continue;   // other small labels (the ministry's name, "DECLARATION" boxes are handled below)
+      }
+      if (pendingMain && l.size >= body * 1.4) { pendingMain = false; newPoint(t); ptSize = l.size; mainKind = mainKind || 'label'; continue; }
+      if (pendingTitle && l.size >= body * 1.4) { pendingTitle = false; S.title = capsFix(t); autoTitle = false; continue; }
+      // a scripture quoted in full, with its reference on the next line
+      if (/^["“]/.test(t) && t.length > 20) {
+        var qref = lines[i + 1] && isRefs(lines[i + 1].t) ? refsIn(lines[i + 1].t) : [];
+        if (qref.length) i++;
+        var qt = t + (qref.length ? ' (' + qref.join('; ') + ')' : '');
+        if (sec === 'texts' || (sec === 'top' && qref.length)) { qref.forEach(function (r) { if (!S.text) S.text = r; else if (S.verses.indexOf(r) < 0 && r !== S.text) S.verses.push(r); }); continue; }
+        if (sec === 'benediction') { bene = qt; sec = 'end'; continue; }
+        if (sec === 'body' && (sub || pt)) { addRefs(sub || pt, qref); addText({ o: sub || pt, k: 'body' }, qt, { gap: 2 }); continue; }
+        if (sec === 'intro' || sec === 'conclusion' || sec === 'altar' || sec === 'declaration') { addText({ o: S, k: sec }, qt, { gap: 2 }); continue; }
+        if (sec === 'prayers') { S.prayers.push(qt); continue; }
+        if (!pt && (sec === 'top' || sec === 'outline')) continue;
+      }
+      if (sec === 'outline') { var om = marker(t); if (om && (om.kind === 'num' || om.kind === 'roman')) outline.push(om.rest); continue; }
+      if (sec === 'benediction') { bene = (bene ? bene + ' ' : '') + t; continue; }
       // labelled lines: "Title: ...", "Text: ...", "Preacher: ..."
       var lab = null; for (var k = 0; k < LABELS.length && !lab; k++) { m = t.match(LABELS[k][1]); if (m) lab = [LABELS[k][0], (m[1] || '').trim()]; }
-      if (lab && (sec === 'top' || lab[0] === 'memory' || (lab[0] === 'text' && !pt) || t.length < 140)) {
+      if (lab && (lab[0] === 'verses' || lab[0] === 'bigidea') && pt) lab = null;
+      if (lab && (sec === 'top' || sec === 'texts' || lab[0] === 'memory' || (lab[0] === 'text' && !pt) || t.length < 140) && !(lab[0] === 'preacher' && pt)) {
         var f = lab[0], v = lab[1];
         if (!v && lines[i + 1] && !marker(lines[i + 1].t)) { v = lines[i + 1].t; i++; }
         if (f === 'title') { if (!S.title || autoTitle) { S.title = capsFix(v.replace(/^["']|["']$/g, '')); autoTitle = false; } else if (!S.subtitle) S.subtitle = capsFix(v); }
         else if (f === 'text') { var rs = refsIn(v); if (rs.length) { var vm = v.match(/\b(KJV|NKJV|NIV|AMP|NLT|ESV|MSG|GNT|NASB|RSV|YOR)\b/); if (vm && !S.version) S.version = vm[1]; if (!S.text) S.text = rs.shift(); rs.forEach(function (r) { if (S.verses.indexOf(r) < 0) S.verses.push(r); }); } }
         else if (f === 'memory') { var mr = refsIn(v); if (mr.length) { S.memory = mr[0]; var rest = v.replace(REF_ANY, '').replace(/^[\s\-–—:,()]+|[\s\-–—:,()]+$/g, ''); if (rest.length > 12) S.memoryText = rest.replace(/^["']|["']$/g, ''); else if (lines[i + 1] && /^["'“]/.test(lines[i + 1].t)) { S.memoryText = lines[i + 1].t.replace(/^["'“]|["'”]$/g, ''); i++; } } }
         else if (f === 'date') S.date = toDate(v) || S.date;
+        else if (f === 'verses') refsIn(v).forEach(function (r) { if (S.verses.indexOf(r) < 0 && r !== S.text) S.verses.push(r); });
+        else if (f === 'bigidea') S.bigIdea = v;
         else if (f === 'preacher') { var pm = v.match(/^(.*?)(?:\s*[,(–—-]\s*(.+?)\)?)?$/); S.preacher = (pm ? pm[1] : v).trim().slice(0, 80); if (pm && pm[2] && pm[2].length < 60) S.role = pm[2]; }
         else S[f] = v;
         continue;
@@ -165,6 +225,7 @@
       // section headings: "Introduction", "Conclusion", "Prayer points", "Application"...
       var colon = t.indexOf(':'), bare = (colon > 2 && colon < 34 ? t.slice(0, colon) : t).replace(/[:.\-–—]+$/, '').replace(/^\d{1,2}\s*[.)]\s*/, '').trim(), sh = null;
       if (bare.length <= 48) for (var s2 = 0; s2 < SECTIONS.length && !sh; s2++) if (SECTIONS[s2][1].test(bare)) sh = SECTIONS[s2][0];
+      if (sh && pt && ptSize && l.size < ptSize * 0.9) sh = null;   // e.g. "Practical application:" or "Prayer:" inside a point
       if (sh && (hd || /:/.test(t) || bare.length <= 28)) {
         sec = sh === 'body' ? 'body' : sh; if (sh !== 'body') { pt = null; sub = null; }
         var after = t.replace(/^[^:]*:\s*/, ''); if (after !== t && after.length > 3) { i--; lines[i + 1] = { t: after, size: l.size, bold: false, gap: 1 }; }
@@ -174,11 +235,11 @@
       if (sec === 'top' && CHURCH.test(t) && t.length < 90 && !refsIn(t).length) continue;   // the church name or a page header, not the title
       if (sec === 'top' && !S.title && (l === big && l.size > body * 1.15 || (hd && t.length < 90 && !marker(t) && !refsIn(t).length))) { S.title = capsFix(t.replace(/^["']|["']$/g, '')); autoTitle = true; continue; }
       if (sec === 'top' && S.title && !S.subtitle && hd && t.length < 110 && !marker(t) && !isRefs(t) && i < 6) { S.subtitle = capsFix(t); continue; }
-      if (sec === 'top' && /^(?:by\s+)?(?:pastor|pst\.?|rev\.?|reverend|apostle|evangelist|bishop|prophet(?:ess)?|dr\.?)\s+[A-Z]/i.test(t) && t.length < 70 && !S.preacher) { S.preacher = t.replace(/^by\s+/i, ''); continue; }
+      if (sec === 'top' && PERSON.test(t) && t.length < 70 && !S.preacher) { S.preacher = t.replace(/^by\s+/i, ''); continue; }
       if (sec === 'top' && !S.date && toDate(t) && t.length < 50) { S.date = toDate(t); continue; }
       if (sec === 'top' && isRefs(t)) { var tr = refsIn(t); if (!S.text) S.text = tr.shift(); tr.forEach(function (r) { S.verses.push(r); }); continue; }
 
-      var mk = marker(t) || (l.indent && !l.bold && sec !== 'top' && sec !== 'intro' ? { kind: 'bullet', rest: t } : null);
+      var mk = marker(t) || (l.indent && !l.bold && Math.abs(l.size - body) < 1 && sec !== 'top' && sec !== 'intro' ? { kind: 'bullet', rest: t } : null);
       if ((sec === 'top' || sec === 'intro') && mk && (mk.kind === 'word' || ((mk.kind === 'num' || mk.kind === 'roman') && (hd || mk.rest.length < 90) && (!mk.n || mk.n === 1 || S.points.length)))) sec = 'body';
       // lists: application, prayer points, other scriptures
       if (sec === 'apply' || sec === 'prayers') { var arr = sec === 'apply' ? S.apply : S.prayers; listAdd(arr, mk ? mk.rest : t, !!mk || (l.gap > 1.7) || !arr.length); continue; }
@@ -192,9 +253,10 @@
         else if (!mainKind && (mk.kind === 'num' || mk.kind === 'roman') && (hd || sec === 'body' || sec === 'top' || mk.rest.length < 110)) { isMain = true; mainKind = mk.kind; }
         else if (mk.kind === mainKind && (hd || !pt || (mainKind === 'roman') || (mk.n === S.points.length + 1 && (hd || mk.rest.length < 90) && !(pt && pt.subKind === 'num' && mk.n <= pt.subs.length + 1 && !hd)))) isMain = true;
         else if (pt && mk.kind !== 'bullet') isSub = true;
+        else if (pt && mk.kind === 'bullet' && groupLong(i) && (!sub || pt.subKind === 'bullet')) { if (pt.subKind === 'bullet') sub = null; addText({ o: pt, k: 'body' }, '• ' + mk.rest, { gap: 2 }); continue; }
         else if (pt && mk.kind === 'bullet' && (!sub || pt.subKind === 'bullet')) isSub = true;
         else if (pt && mk.kind === 'bullet') { addText({ o: sub, k: 'body' }, '• ' + mk.rest, { gap: 2 }); continue; }
-      } else if (hd && (sec === 'body' || sec === 'top') && t.length < 110 && !isRefs(t)) {
+      } else if (hd && (sec === 'body' || sec === 'top') && t.length < 110 && !isRefs(t) && !/[.;]["”']?$/.test(t) && !(l.size < body * 1.25 && !l.bold && t !== t.toUpperCase())) {
         if (pt && S.points.some(function (q) { return q.h; }) && mainKind) isSub = true;     // an unnumbered heading inside a numbered point
         else if (!mainKind) isMain = true;
         else isSub = true;
@@ -211,6 +273,10 @@
       addText({ o: tgt, k: 'body' }, t, l);
     }
     // tidy up
+    if (!S.points.length && outline.length) outline.forEach(function (h) { newPoint(h); });
+    if (bene) S.conclusion = (S.conclusion ? S.conclusion + '\n\n' : '') + 'Benediction: ' + bene;
+    if (S.bigIdea) { if (!S.subtitle && S.bigIdea.length <= 160) S.subtitle = S.bigIdea; else S.intro = 'Big idea: ' + S.bigIdea + (S.intro ? '\n\n' + S.intro : ''); }
+    delete S.bigIdea;
     if (!S.text && S.points.length && S.points[0].refs) S.text = S.points[0].refs.split(';')[0].trim();
     S.points = S.points.slice(0, 15).map(function (q) { delete q.subKind; q.subs = q.subs.slice(0, 15); return q; });
     S.apply = S.apply.join('\n'); S.prayers = S.prayers.join('\n'); S.verses = S.verses.filter(function (r, k, a) { return a.indexOf(r) === k && r !== S.text; }).join('\n');
